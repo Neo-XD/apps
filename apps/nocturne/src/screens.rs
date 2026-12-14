@@ -20,10 +20,12 @@ const DISC: i32 = 114;
 const RING: i32 = 136;
 const RING_W: i32 = 8;
 const DISC_Y: i16 = 8;
-// 3-ring concentric album-art glow behind the play disc & progress ring.
-const GLOW_SIZES: [i32; 3] = [236, 192, 156];
-const GLOW_OPAS: [i32; 3] = [48, 86, 128];
-const DEFAULT_GLOW_COLOUR: i32 = 0x529F;
+// Smooth 28-ring opaque RGB565 radial gradient glow behind the play disc & progress ring.
+const GLOW_RINGS: usize = 28;
+const GLOW_OUTER: i32 = 232;
+const GLOW_STEP: i32 = 4;
+const GLOW_MAX: u32 = 175;
+const DEFAULT_GLOW_COLOUR: u16 = 0x529F;
 const SIDE: i32 = 72;
 const SIDE_X: i16 = 134;
 
@@ -90,7 +92,7 @@ pub struct Screen {
     pub title_roll: Obj,
     pub artist: Obj,
     pub badge: Obj,
-    pub glow: [Obj; 3],
+    pub glow: [Obj; GLOW_RINGS],
     pub progress: Obj,
     pub vol_track: Obj,
     pub vol_fill: Obj,
@@ -123,7 +125,7 @@ const EMPTY: Screen = Screen {
     title_roll: ROOT,
     artist: ROOT,
     badge: ROOT,
-    glow: [ROOT; 3],
+    glow: [ROOT; GLOW_RINGS],
     progress: ROOT,
     vol_track: ROOT,
     vol_fill: ROOT,
@@ -368,6 +370,26 @@ fn round_btn(
     Ok(btn)
 }
 
+fn glow_centre_rgb(c: u16) -> (u32, u32, u32) {
+    let raw = if c != 0 { c } else { DEFAULT_GLOW_COLOUR };
+    let r = (((raw >> 11) & 0x1F) as u32) * 255 / 31;
+    let g = (((raw >> 5) & 0x3F) as u32) * 255 / 63;
+    let b = ((raw & 0x1F) as u32) * 255 / 31;
+    let top = r.max(g).max(b).max(1);
+    let k = (GLOW_MAX * 256 / top).clamp(1, 768);
+    ((r * k / 256).min(255), (g * k / 256).min(255), (b * k / 256).min(255))
+}
+
+fn glow_ring_565(centre: (u32, u32, u32), i: usize) -> i32 {
+    let t = (i * 256 / (GLOW_RINGS - 1)) as u32;
+    // Quadratic radial falloff: pure black at outer rim, smooth bloom into the progress ring.
+    let k = (t * t) / 256;
+    let r = (centre.0 * k / 256).min(255);
+    let g = (centre.1 * k / 256).min(255);
+    let b = (centre.2 * k / 256).min(255);
+    (((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)) as i32
+}
+
 fn badge_colour(q: &str) -> i32 {
     if q.starts_with("HIRES") || q.starts_with("LOSSLESS") || q.starts_with("VOL") {
         WHITE
@@ -431,23 +453,25 @@ pub fn controller(
     )?;
     show_track(b, &s, m.now.title())?;
 
-    // Subtle concentric glow tinted by the playing track's primary album-art colour.
-    let glow_colour = if m.now.colour != 0 {
-        m.now.colour as i32
-    } else {
-        DEFAULT_GLOW_COLOUR
-    };
-    for (idx, (&sz, &opa)) in GLOW_SIZES.iter().zip(GLOW_OPAS.iter()).enumerate() {
+    // Smooth radial gradient glow behind the play disc & progress ring.
+    let centre = glow_centre_rgb(m.now.colour);
+    for i in 0..GLOW_RINGS {
         room(b, flush)?;
+        let sz = GLOW_OUTER - (i as i32) * GLOW_STEP;
         let g = b.create(Class::Obj, body)?;
         b.size(g, sz, sz)?;
         b.align(g, Align::Center, 0, DISC_Y)?;
         b.style(g, Prop::Radius, 0, CIRCLE)?;
         b.style(g, Prop::BorderWidth, 0, 0)?;
-        b.style(g, Prop::BgColor, 0, glow_colour)?;
-        b.style(g, Prop::BgOpa, 0, if m.now.has { opa } else { 0 })?;
+        b.style(
+            g,
+            Prop::BgColor,
+            0,
+            if m.now.has { glow_ring_565(centre, i) } else { stock::BLACK },
+        )?;
+        b.style(g, Prop::BgOpa, 0, if m.now.has { 255 } else { 0 })?;
         b.flags(g, &[], &[Flag::Clickable, Flag::Scrollable])?;
-        s.glow[idx] = g;
+        s.glow[i] = g;
     }
 
     room(b, flush)?;
@@ -961,16 +985,18 @@ pub fn show_now(
     if s.progress != ROOT {
         b.value(s.progress, m.now.pos.min(100) as i32, false)?;
     }
-    let glow_colour = if m.now.colour != 0 {
-        m.now.colour as i32
-    } else {
-        DEFAULT_GLOW_COLOUR
-    };
-    for (idx, &opa) in GLOW_OPAS.iter().enumerate() {
-        let g = s.glow[idx];
+    let centre = glow_centre_rgb(m.now.colour);
+    for i in 0..GLOW_RINGS {
+        let g = s.glow[i];
         if g != ROOT {
-            b.style(g, Prop::BgColor, 0, glow_colour)?;
-            b.style(g, Prop::BgOpa, 0, if m.now.has { opa } else { 0 })?;
+            room(b, _flush)?;
+            b.style(
+                g,
+                Prop::BgColor,
+                0,
+                if m.now.has { glow_ring_565(centre, i) } else { stock::BLACK },
+            )?;
+            b.style(g, Prop::BgOpa, 0, if m.now.has { 255 } else { 0 })?;
         }
     }
     show_badge(b, s, badge_text)?;
