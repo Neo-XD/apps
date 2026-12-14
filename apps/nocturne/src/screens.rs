@@ -21,8 +21,9 @@ const RING: i32 = 136;
 const RING_W: i32 = 8;
 const DISC_Y: i16 = 8;
 // 3-ring concentric album-art glow behind the play disc & progress ring.
-const GLOW_SIZES: [i32; 3] = [212, 174, 146];
-const GLOW_OPAS: [i32; 3] = [22, 36, 52];
+const GLOW_SIZES: [i32; 3] = [236, 192, 156];
+const GLOW_OPAS: [i32; 3] = [48, 86, 128];
+const DEFAULT_GLOW_COLOUR: i32 = 0x529F;
 const SIDE: i32 = 72;
 const SIDE_X: i16 = 134;
 
@@ -431,6 +432,11 @@ pub fn controller(
     show_track(b, &s, m.now.title())?;
 
     // Subtle concentric glow tinted by the playing track's primary album-art colour.
+    let glow_colour = if m.now.colour != 0 {
+        m.now.colour as i32
+    } else {
+        DEFAULT_GLOW_COLOUR
+    };
     for (idx, (&sz, &opa)) in GLOW_SIZES.iter().zip(GLOW_OPAS.iter()).enumerate() {
         room(b, flush)?;
         let g = b.create(Class::Obj, body)?;
@@ -438,7 +444,7 @@ pub fn controller(
         b.align(g, Align::Center, 0, DISC_Y)?;
         b.style(g, Prop::Radius, 0, CIRCLE)?;
         b.style(g, Prop::BorderWidth, 0, 0)?;
-        b.style(g, Prop::BgColor, 0, m.now.colour as i32)?;
+        b.style(g, Prop::BgColor, 0, glow_colour)?;
         b.style(g, Prop::BgOpa, 0, if m.now.has { opa } else { 0 })?;
         b.flags(g, &[], &[Flag::Clickable, Flag::Scrollable])?;
         s.glow[idx] = g;
@@ -955,10 +961,15 @@ pub fn show_now(
     if s.progress != ROOT {
         b.value(s.progress, m.now.pos.min(100) as i32, false)?;
     }
+    let glow_colour = if m.now.colour != 0 {
+        m.now.colour as i32
+    } else {
+        DEFAULT_GLOW_COLOUR
+    };
     for (idx, &opa) in GLOW_OPAS.iter().enumerate() {
         let g = s.glow[idx];
         if g != ROOT {
-            b.style(g, Prop::BgColor, 0, m.now.colour as i32)?;
+            b.style(g, Prop::BgColor, 0, glow_colour)?;
             b.style(g, Prop::BgOpa, 0, if m.now.has { opa } else { 0 })?;
         }
     }
