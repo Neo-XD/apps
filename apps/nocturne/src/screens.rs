@@ -2,9 +2,9 @@
 
 use crate::bitmaps;
 use crate::model::*;
+use cmf_wp2_app::Bitmap;
 use cmf_wp2_app::lv::*;
 use cmf_wp2_app::stock::{self, CIRCLE, GREY, ROW_BG, ROW_W, SCREEN, WHITE};
-use cmf_wp2_app::Bitmap;
 
 pub const F24: u8 = 1;
 pub const F36: u8 = 2;
@@ -20,6 +20,9 @@ const DISC: i32 = 114;
 const RING: i32 = 136;
 const RING_W: i32 = 8;
 const DISC_Y: i16 = 8;
+// 3-ring concentric album-art glow behind the play disc & progress ring.
+const GLOW_SIZES: [i32; 3] = [212, 174, 146];
+const GLOW_OPAS: [i32; 3] = [22, 36, 52];
 const SIDE: i32 = 72;
 const SIDE_X: i16 = 134;
 
@@ -86,6 +89,7 @@ pub struct Screen {
     pub title_roll: Obj,
     pub artist: Obj,
     pub badge: Obj,
+    pub glow: [Obj; 3],
     pub progress: Obj,
     pub vol_track: Obj,
     pub vol_fill: Obj,
@@ -118,6 +122,7 @@ const EMPTY: Screen = Screen {
     title_roll: ROOT,
     artist: ROOT,
     badge: ROOT,
+    glow: [ROOT; 3],
     progress: ROOT,
     vol_track: ROOT,
     vol_fill: ROOT,
@@ -240,7 +245,12 @@ fn focus_row(
     b.size(t, TEXT_W, if detail.is_empty() { 44 } else { 40 })?;
     b.long_mode(t, LongMode::Dot)?;
     b.text(t, name)?;
-    b.align(t, Align::LeftMid, TEXT_X, if detail.is_empty() { 0 } else { -16 })?;
+    b.align(
+        t,
+        Align::LeftMid,
+        TEXT_X,
+        if detail.is_empty() { 0 } else { -16 },
+    )?;
     b.flags(t, &[], &[Flag::Clickable, Flag::Scrollable])?;
     if !detail.is_empty() {
         let d = b.create(Class::Label, row)?;
@@ -271,10 +281,18 @@ fn hint(b: &mut Batch, flush: Flush, page: Obj, text: &str) -> Result<Obj, LvErr
 
 pub fn notice(b: &mut Batch, flush: Flush) -> Result<Screen, LvError> {
     room(b, flush)?;
-    let mut s = Screen { kind: Kind::Controller, ..EMPTY };
+    let mut s = Screen {
+        kind: Kind::Controller,
+        ..EMPTY
+    };
     let body = page_black(b, ROOT)?;
     s.page = body;
-    s.hint = hint(b, flush, body, "Nocturne needs App Loader 2026-11-27 or newer")?;
+    s.hint = hint(
+        b,
+        flush,
+        body,
+        "Nocturne needs App Loader 2026-11-27 or newer",
+    )?;
     Ok(s)
 }
 
@@ -364,14 +382,67 @@ pub fn controller(
     badge_text: &str,
 ) -> Result<Screen, LvError> {
     room(b, flush)?;
-    let mut s = Screen { kind: Kind::Controller, ..EMPTY };
+    let mut s = Screen {
+        kind: Kind::Controller,
+        ..EMPTY
+    };
     let body = page_black(b, ROOT)?;
     s.page = body;
-    s.badge = centred(b, body, BADGE_Y, 220, 24, badge_text, badge_colour(badge_text), Some(F24))?;
-    s.title = centred(b, body, TITLE_Y, TITLE_BOX, TITLE_H, m.now.title(), WHITE, Some(F36))?;
-    s.title_roll = scroller(b, body, TITLE_Y, TITLE_BOX, TITLE_H, m.now.title(), WHITE, F36)?;
-    s.artist = centred(b, body, ARTIST_Y, TITLE_BOX, ARTIST_H, m.now.artist(), GREY, Some(F24))?;
+    s.badge = centred(
+        b,
+        body,
+        BADGE_Y,
+        220,
+        24,
+        badge_text,
+        badge_colour(badge_text),
+        Some(F24),
+    )?;
+    s.title = centred(
+        b,
+        body,
+        TITLE_Y,
+        TITLE_BOX,
+        TITLE_H,
+        m.now.title(),
+        WHITE,
+        Some(F36),
+    )?;
+    s.title_roll = scroller(
+        b,
+        body,
+        TITLE_Y,
+        TITLE_BOX,
+        TITLE_H,
+        m.now.title(),
+        WHITE,
+        F36,
+    )?;
+    s.artist = centred(
+        b,
+        body,
+        ARTIST_Y,
+        TITLE_BOX,
+        ARTIST_H,
+        m.now.artist(),
+        GREY,
+        Some(F24),
+    )?;
     show_track(b, &s, m.now.title())?;
+
+    // Subtle concentric glow tinted by the playing track's primary album-art colour.
+    for (idx, (&sz, &opa)) in GLOW_SIZES.iter().zip(GLOW_OPAS.iter()).enumerate() {
+        room(b, flush)?;
+        let g = b.create(Class::Obj, body)?;
+        b.size(g, sz, sz)?;
+        b.align(g, Align::Center, 0, DISC_Y)?;
+        b.style(g, Prop::Radius, 0, CIRCLE)?;
+        b.style(g, Prop::BorderWidth, 0, 0)?;
+        b.style(g, Prop::BgColor, 0, m.now.colour as i32)?;
+        b.style(g, Prop::BgOpa, 0, if m.now.has { opa } else { 0 })?;
+        b.flags(g, &[], &[Flag::Clickable, Flag::Scrollable])?;
+        s.glow[idx] = g;
+    }
 
     room(b, flush)?;
     let ring = b.create(Class::Arc, body)?;
@@ -401,7 +472,15 @@ pub fn controller(
 
     // Bottom curved 3-icon row: Heart (left), Queue (center), Play Anywhere devices (right).
     // All icon buttons use pure black backgrounds so black-backed RGB565 bitmaps render cleanly.
-    s.like_btn = round_btn(b, body, ACT_SIZE, -ACT_SIDE_X, ACT_SIDE_Y, stock::BLACK, 255)?;
+    s.like_btn = round_btn(
+        b,
+        body,
+        ACT_SIZE,
+        -ACT_SIDE_X,
+        ACT_SIDE_Y,
+        stock::BLACK,
+        255,
+    )?;
     s.like_off_icon = icon(b, flush, s.like_btn, &bitmaps::FAVORITE_BORDER, 0, 0)?;
     s.like_on_icon = icon(b, flush, s.like_btn, &bitmaps::FAVORITE_FILLED, 0, 0)?;
 
@@ -452,9 +531,17 @@ pub fn home(b: &mut Batch, flush: Flush, m: &Model) -> Result<Screen, LvError> {
     room(b, flush)?;
     let (page, _bar) = stock::focus_page(b, 0)?;
     opaque(b, page)?;
-    let mut s = Screen { kind: Kind::Home, page, ..EMPTY };
+    let mut s = Screen {
+        kind: Kind::Home,
+        page,
+        ..EMPTY
+    };
     s.title = heading(b, flush, page, "Nocturne", stock::FOCUS_ROW_H)?;
-    let now_sub = if m.now.has { m.now.title() } else { "Now playing" };
+    let now_sub = if m.now.has {
+        m.now.title()
+    } else {
+        "Now playing"
+    };
     let entries = [
         ("Controller", now_sub),
         ("Library", "Picks, liked, playlists"),
@@ -473,7 +560,11 @@ pub fn library(b: &mut Batch, flush: Flush) -> Result<Screen, LvError> {
     room(b, flush)?;
     let (page, _bar) = stock::focus_page(b, 0)?;
     opaque(b, page)?;
-    let mut s = Screen { kind: Kind::Library, page, ..EMPTY };
+    let mut s = Screen {
+        kind: Kind::Library,
+        page,
+        ..EMPTY
+    };
     s.title = heading(b, flush, page, "Library", stock::FOCUS_ROW_H)?;
     let cats = [
         ("Quick picks", "For you right now"),
@@ -494,7 +585,11 @@ pub fn list(b: &mut Batch, flush: Flush, m: &Model, loading: bool) -> Result<Scr
     room(b, flush)?;
     let (page, _bar) = stock::focus_page(b, 0)?;
     opaque(b, page)?;
-    let mut s = Screen { kind: Kind::List, page, ..EMPTY };
+    let mut s = Screen {
+        kind: Kind::List,
+        page,
+        ..EMPTY
+    };
     s.title = heading(b, flush, page, m.browse_title(), stock::FOCUS_ROW_H)?;
     if m.browse_count == 0 {
         let text = if loading {
@@ -549,7 +644,10 @@ fn search_key(
 
 pub fn search(b: &mut Batch, flush: Flush, query: &str) -> Result<Screen, LvError> {
     room(b, flush)?;
-    let mut s = Screen { kind: Kind::Search, ..EMPTY };
+    let mut s = Screen {
+        kind: Kind::Search,
+        ..EMPTY
+    };
     let body = page_black(b, ROOT)?;
     s.page = body;
     room(b, flush)?;
@@ -579,7 +677,17 @@ pub fn search(b: &mut Batch, flush: Flush, query: &str) -> Result<Screen, LvErro
             let x = ((i as i32 * 2 - (count - 1)) * (SEARCH_KEY_W + SEARCH_KEY_GAP as i32)) / 2;
             let mut glyph = [0u8; 4];
             let label = ch.encode_utf8(&mut glyph);
-            let key = search_key(b, flush, body, x as i16, KEY_Y[r], SEARCH_KEY_W, label, ROW_BG, WHITE)?;
+            let key = search_key(
+                b,
+                flush,
+                body,
+                x as i16,
+                KEY_Y[r],
+                SEARCH_KEY_W,
+                label,
+                ROW_BG,
+                WHITE,
+            )?;
             s.keys[s.key_count as usize] = key;
             s.key_codes[s.key_count as usize] = ch as u8 - b'a';
             s.key_count += 1;
@@ -606,7 +714,12 @@ pub fn show_query(b: &mut Batch, s: &Screen, query: &str) -> Result<(), LvError>
     }
     let empty = query.is_empty();
     b.text(s.query, if empty { QUERY_HINT } else { query })?;
-    b.style(s.query, Prop::TextColor, 0, if empty { GREY } else { WHITE })
+    b.style(
+        s.query,
+        Prop::TextColor,
+        0,
+        if empty { GREY } else { WHITE },
+    )
 }
 
 pub fn key_at(s: &Screen, handle: u16) -> Option<u8> {
@@ -621,10 +734,18 @@ pub fn queue(b: &mut Batch, flush: Flush, m: &Model) -> Result<Screen, LvError> 
     room(b, flush)?;
     let (page, _bar) = stock::focus_page(b, 0)?;
     opaque(b, page)?;
-    let mut s = Screen { kind: Kind::Queue, page, ..EMPTY };
+    let mut s = Screen {
+        kind: Kind::Queue,
+        page,
+        ..EMPTY
+    };
     s.title = heading(b, flush, page, "Queue", stock::FOCUS_ROW_H)?;
     if m.queue_count == 0 {
-        let text = if m.alive(m.last_rx) { "Nothing queued yet" } else { "Waiting for Nocturne" };
+        let text = if m.alive(m.last_rx) {
+            "Nothing queued yet"
+        } else {
+            "Waiting for Nocturne"
+        };
         s.hint = hint(b, flush, page, text)?;
     } else {
         for i in 0..m.queue_count as usize {
@@ -643,7 +764,11 @@ pub fn devices(b: &mut Batch, flush: Flush, m: &Model) -> Result<Screen, LvError
     room(b, flush)?;
     let (page, _bar) = stock::focus_page(b, 0)?;
     opaque(b, page)?;
-    let mut s = Screen { kind: Kind::Devices, page, ..EMPTY };
+    let mut s = Screen {
+        kind: Kind::Devices,
+        page,
+        ..EMPTY
+    };
     s.title = heading(b, flush, page, "Play Anywhere", stock::FOCUS_ROW_H)?;
     if m.device_count == 0 {
         let text = if m.alive(m.last_rx) {
@@ -676,11 +801,19 @@ pub fn show_state(b: &mut Batch, s: &Screen, playing: bool) -> Result<(), LvErro
     let hidden = &[Flag::Hidden][..];
     let shown: &[Flag] = &[];
     if s.pause_icon != ROOT {
-        let (set, clear) = if playing { (shown, hidden) } else { (hidden, shown) };
+        let (set, clear) = if playing {
+            (shown, hidden)
+        } else {
+            (hidden, shown)
+        };
         b.flags(s.pause_icon, set, clear)?;
     }
     if s.play_icon != ROOT {
-        let (set, clear) = if playing { (hidden, shown) } else { (shown, hidden) };
+        let (set, clear) = if playing {
+            (hidden, shown)
+        } else {
+            (shown, hidden)
+        };
         b.flags(s.play_icon, set, clear)?;
     }
     Ok(())
@@ -690,11 +823,19 @@ pub fn show_like(b: &mut Batch, s: &Screen, liked: bool) -> Result<(), LvError> 
     let hidden = &[Flag::Hidden][..];
     let shown: &[Flag] = &[];
     if s.like_on_icon != ROOT {
-        let (set, clear) = if liked { (shown, hidden) } else { (hidden, shown) };
+        let (set, clear) = if liked {
+            (shown, hidden)
+        } else {
+            (hidden, shown)
+        };
         b.flags(s.like_on_icon, set, clear)?;
     }
     if s.like_off_icon != ROOT {
-        let (set, clear) = if liked { (hidden, shown) } else { (shown, hidden) };
+        let (set, clear) = if liked {
+            (hidden, shown)
+        } else {
+            (shown, hidden)
+        };
         b.flags(s.like_off_icon, set, clear)?;
     }
     Ok(())
@@ -721,7 +862,12 @@ pub fn show_volume(b: &mut Batch, s: &Screen, vol: u8, active: bool) -> Result<(
     let rot = (360 + VOL_BOTTOM_DEG - span) % 360;
     b.flags(s.vol_fill, &[], &[Flag::Hidden])?;
     b.angles(s.vol_fill, 0, span, rot)?;
-    b.style(s.vol_fill, Prop::ArcColor, 0, if active { WHITE } else { MONO_SILVER })?;
+    b.style(
+        s.vol_fill,
+        Prop::ArcColor,
+        0,
+        if active { WHITE } else { MONO_SILVER },
+    )?;
     b.style(s.vol_fill, Prop::ArcOpa, 0, if active { 255 } else { 220 })
 }
 
@@ -809,6 +955,13 @@ pub fn show_now(
     if s.progress != ROOT {
         b.value(s.progress, m.now.pos.min(100) as i32, false)?;
     }
+    for (idx, &opa) in GLOW_OPAS.iter().enumerate() {
+        let g = s.glow[idx];
+        if g != ROOT {
+            b.style(g, Prop::BgColor, 0, m.now.colour as i32)?;
+            b.style(g, Prop::BgOpa, 0, if m.now.has { opa } else { 0 })?;
+        }
+    }
     show_badge(b, s, badge_text)?;
     show_volume(b, s, m.now.vol, badge_text.starts_with("VOL"))?;
     show_like(b, s, m.now.liked)?;
@@ -822,7 +975,12 @@ pub fn show_queue(b: &mut Batch, s: &Screen, m: &Model) -> Result<(), LvError> {
             continue;
         }
         let active = i as u8 == m.queue_current;
-        b.style(row, Prop::BgColor, 0, if active { MONO_ACTIVE_ROW } else { ROW_BG })?;
+        b.style(
+            row,
+            Prop::BgColor,
+            0,
+            if active { MONO_ACTIVE_ROW } else { ROW_BG },
+        )?;
         b.style(row, Prop::BgOpa, 0, if active { 220 } else { 0 })?;
     }
     Ok(())
@@ -835,7 +993,12 @@ pub fn show_devices(b: &mut Batch, s: &Screen, m: &Model) -> Result<(), LvError>
             continue;
         }
         let active = i < m.device_count as usize && m.devices[i].is_active();
-        b.style(row, Prop::BgColor, 0, if active { MONO_ACTIVE_ROW } else { ROW_BG })?;
+        b.style(
+            row,
+            Prop::BgColor,
+            0,
+            if active { MONO_ACTIVE_ROW } else { ROW_BG },
+        )?;
         b.style(row, Prop::BgOpa, 0, if active { 220 } else { 0 })?;
     }
     Ok(())
